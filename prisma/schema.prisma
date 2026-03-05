@@ -1,0 +1,150 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// USERS
+// ============================================
+model User {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  passwordHash String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  bookings  Booking[]
+
+  @@map("users")
+}
+
+// ============================================
+// BRANCHES
+// ============================================
+model Branch {
+  id              String   @id @default(uuid())
+  name            String
+  latitude        Float
+  longitude       Float
+  serviceRadiusKm Float    @map("service_radius_km")
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  pricingTiers    PricingTier[]
+  bookings        Booking[]
+
+  @@map("branches")
+}
+
+// ============================================
+// PRICING TIERS (Dynamic & Flexible)
+// ============================================
+model PricingTier {
+  id              String   @id @default(uuid())
+  branchId        String?  @map("branch_id") // nullable = global pricing
+  minDistanceKm   Float    @map("min_distance_km")
+  maxDistanceKm   Float    @map("max_distance_km")
+  baseFee         Int      @map("base_fee") // in cents
+  perKmFee        Int      @map("per_km_fee") // in cents
+  isProgressive   Boolean  @default(false) @map("is_progressive")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  branch          Branch?  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@unique([branchId, minDistanceKm, maxDistanceKm])
+  @@map("pricing_tiers")
+}
+
+// ============================================
+// BOOKINGS
+// ============================================
+enum BookingStatus {
+  PENDING
+  PAID
+  FAILED
+  CANCELLED
+}
+
+model Booking {
+  id                      String          @id @default(uuid())
+  userId                  String          @map("user_id")
+  branchId                String          @map("branch_id")
+  googlePlaceId           String          @map("google_place_id")
+  destinationLat          Float           @map("destination_lat")
+  destinationLng          Float           @map("destination_lng")
+  distanceKm              Float           @map("distance_km")
+  priceTotal              Int             @map("price_total") // in cents
+  status                  BookingStatus   @default(PENDING)
+  stripePaymentIntentId   String?         @unique @map("stripe_payment_intent_id")
+  createdAt               DateTime        @default(now())
+  updatedAt               DateTime        @updatedAt
+
+  user                    User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  branch                  Branch          @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  payment                 Payment?
+
+  @@map("bookings")
+}
+
+// ============================================
+// PAYMENTS (1:1 with Bookings)
+// ============================================
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+model Payment {
+  id                      String          @id @default(uuid())
+  bookingId               String          @unique @map("booking_id")
+  stripePaymentIntentId   String          @unique @map("stripe_payment_intent_id")
+  amount                  Int
+  currency                String          @default("USD")
+  status                  PaymentStatus   @default(PENDING)
+  rawPayload              Json            @map("raw_payload") // Store full Stripe response
+  createdAt               DateTime        @default(now())
+  updatedAt               DateTime        @updatedAt
+
+  booking                 Booking         @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@map("payments")
+}
+
+// ============================================
+// STRIPE EVENTS (Idempotency)
+// ============================================
+model StripeEvent {
+  id                String   @id @default(uuid())
+  stripeEventId     String   @unique @map("stripe_event_id")
+  eventType         String   @map("event_type")
+  payload           Json
+  processedAt       DateTime @default(now())
+  createdAt         DateTime @default(now())
+
+  @@map("stripe_events")
+}
+
+// ============================================
+// GOOGLE PLACES CACHE (Cost optimization)
+// ============================================
+model PlaceCache {
+  id              String   @id @default(uuid())
+  googlePlaceId   String   @unique @map("google_place_id")
+  latitude        Float
+  longitude       Float
+  cachedAt        DateTime @default(now())
+  expiresAt       DateTime
+
+  @@map("place_cache")
+}
